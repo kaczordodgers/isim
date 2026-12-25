@@ -188,6 +188,20 @@ fn run(c: &mut Command) -> Result<()> {
     Ok(())
 }
 
+/// Unpacks the image. 7-Zip ends with 2 for any error, a full disk or damaged data as well as a link to a link that it
+/// skipped. fix_links makes those, so they alone are no failure
+fn unpack_image(dmg: &Path, out: &Path) -> Result<()> {
+    let r = Command::new("7z").args(["x", "-snld", "-y"]).arg(format!("-o{}", out.display())).arg(dmg).stdout(Stdio::null()).output().context("7z")?;
+    let said = String::from_utf8_lossy(&r.stderr);
+    eprint!("{said}");
+    let mut errors = said.lines().filter(|l| !l.trim().is_empty()).peekable();
+    let only_links = r.status.code() == Some(2) && errors.peek().is_some() && errors.all(|l| l.starts_with("ERROR: Dangerous link via another link was ignored : "));
+    if !r.status.success() && !only_links {
+        bail!("7z did not unpack all of {} ({}); the download is kept for the next fetch", dmg.display(), r.status);
+    }
+    Ok(())
+}
+
 /// The image's symbolic links (path, target), from 7-Zip's listing
 fn image_links(dmg: &Path) -> Result<Vec<(String, String)>> {
     let out = Command::new("7z").args(["l", "-slt"]).arg(dmg).output()?.stdout;
@@ -393,7 +407,7 @@ pub fn fetch(build: &str) -> Result<PathBuf> {
     files_named(&dst.join("bundle"), "dmg", &mut dmgs);
     let dmg = dmgs.into_iter().max_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)).with_context(|| format!("no disk image in {}", out.display()))?;
     let extracted = dst.join("extracted");
-    let _ = Command::new("7z").args(["x", "-snld", "-y"]).arg(format!("-o{}", extracted.display())).arg(&dmg).stdout(Stdio::null()).status();
+    unpack_image(&dmg, &extracted)?;
     let rr = Path::new("extracted/Library/Developer/CoreSimulator/Profiles/Runtimes").join(format!("{name} {version}.simruntime")).join("Contents/Resources/RuntimeRoot");
     if !dst.join(&rr).is_dir() {
         bail!("no {} after unpacking", rr.display());
