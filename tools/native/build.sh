@@ -587,7 +587,8 @@ do_boot() {
 	cores_ask   # mtlvk and every process of the phone inherit it
 	start_mtlvk
 	step "boot: $DEV (log $W/runs/$T.log)"
-	local t0b t1b
+	local t0b t1b watch
+	watch=$(cat "$W/run/mtlvk-watch.pid" 2>/dev/null) || true
 	t0b=$(date +%s.%N)
 	echo "$t0b" > "$W/runs/$T.t0"
 	# with ISIM_SCOPE=1 the container (darlingserver and every sim process descend from this darling shell) goes
@@ -599,7 +600,16 @@ do_boot() {
 	ds_scope
 	realpath "$DEV" > "$W/run/device"
 	rm -f "$W/run/frame.t" "$W/run/home.t"
-	for _ in $(seq 1200); do [ -e "$DEV/simfb.ring" ] && break; sleep 0.25; done
+	for _ in $(seq 1200); do
+		[ -e "$DEV/simfb.ring" ] && break
+		# the container has ended: no frame will come. Its mtlvk goes too, unless another boot has started its own by now
+		case $(tail -n 1 "$W/runs/$T.log" 2>/dev/null) in rc=*)
+			[ "$(cat "$W/run/mtlvk-watch.pid" 2>/dev/null)" != "$watch" ] || stop_mtlvk
+			tail -n 20 "$W/runs/$T.log" >&2
+			die "the phone ended before its first frame; see $W/runs/$T.log and $DEV/data/var/log/" ;;
+		esac
+		sleep 0.25
+	done
 	t1b=$(date +%s.%N)
 	echo "$t1b" > "$W/run/frame.t"
 	[ -e "$DEV/simfb.ring" ] || die "no framebuffer after 300 s; see $W/runs/$T.log and $DEV/data/var/log/"
